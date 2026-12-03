@@ -1,0 +1,14 @@
+# 密钥
+.env
+
+# 环境
+.venv/
+__pycache__/
+*.pyc
+
+# 数据与索引（可脚本重建，不入库）
+data/pdf/
+data/md/
+data/index/
+
+*.log

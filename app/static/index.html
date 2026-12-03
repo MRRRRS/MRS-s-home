@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>白酒年报问答库 · 向量 + BM25</title>
+<style>
+  :root {
+    --bg: #f7f7f5;
+    --panel: #ffffff;
+    --ink: #1d1d1f;
+    --muted: #6b6b70;
+    --line: #e4e4e0;
+    --accent: #8a1c1c;
+    --accent-soft: #f7ecec;
+    --chip: #f0efec;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.7 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  header {
+    padding: 28px 0 18px; border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  .wrap { max-width: 940px; margin: 0 auto; padding: 0 24px; }
+  h1 { margin: 0 0 6px; font-size: 22px; letter-spacing: .5px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .stats { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip {
+    background: var(--chip); border-radius: 999px; padding: 3px 11px; font-size: 12px; color: #444;
+  }
+  main { padding: 26px 0 80px; }
+  .ask {
+    display: flex; gap: 10px; margin-bottom: 8px;
+  }
+  input[type=text] {
+    flex: 1; padding: 13px 16px; border: 1px solid var(--line); border-radius: 10px;
+    font-size: 15px; background: var(--panel); outline: none;
+  }
+  input[type=text]:focus { border-color: var(--accent); }
+  button {
+    padding: 13px 22px; border: none; border-radius: 10px; background: var(--accent);
+    color: #fff; font-size: 15px; cursor: pointer;
+  }
+  button:disabled { opacity: .55; cursor: default; }
+  .examples { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 22px; }
+  .examples a {
+    font-size: 12.5px; color: var(--muted); text-decoration: none;
+    border-bottom: 1px dashed var(--line); cursor: pointer;
+  }
+  .examples a:hover { color: var(--accent); border-color: var(--accent); }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 20px 22px; margin-bottom: 18px;
+  }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+  .answer { white-space: pre-wrap; font-size: 15.5px; }
+  sup.cite {
+    color: var(--accent); font-weight: 700; cursor: pointer; font-size: 11px;
+    background: var(--accent-soft); border-radius: 4px; padding: 0 3px; margin-left: 1px;
+  }
+  .src {
+    border-top: 1px solid var(--line); padding: 14px 0 4px;
+  }
+  .src:first-of-type { border-top: none; }
+  .src-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .num {
+    flex: none; width: 22px; height: 22px; border-radius: 6px; background: var(--accent-soft);
+    color: var(--accent); font-size: 12px; font-weight: 700; display: grid; place-items: center;
+  }
+  .where { font-weight: 600; font-size: 14px; }
+  .loc { color: var(--muted); font-size: 12.5px; }
+  .metric { color: #9a9a99; font-size: 11.5px; margin-left: auto; font-variant-numeric: tabular-nums; }
+  .src-text {
+    margin: 8px 0 0 32px; color: #3c3c3f; font-size: 13.5px;
+    max-height: 0; overflow: hidden; transition: max-height .25s ease;
+    white-space: pre-wrap;
+  }
+  .src.open .src-text { max-height: 520px; overflow-y: auto; }
+  .hint { color: var(--muted); font-size: 12px; }
+  .loading { color: var(--muted); font-size: 14px; }
+  mark { background: #fff2b8; padding: 0 2px; border-radius: 3px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>白酒行业年报问答库</h1>
+    <div class="sub" id="sub">10 家上市公司 · 2025 年度报告全文 · 向量检索 + BM25（jieba）混合召回 · 答案逐句标注出处</div>
+    <div class="stats" id="stats"></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="ask">
+    <input type="text" id="q" placeholder="问点什么，比如：茅台的直销渠道收入占比是多少？" autofocus />
+    <button id="go">提问</button>
+  </div>
+  <div class="examples" id="examples"></div>
+
+  <div id="out"></div>
+</main>
+
+<script>
+const EXAMPLES = [
+  "贵州茅台2025年直销渠道收入是多少、占营业收入多少？",
+  "五粮液、泸州老窖、山西汾酒的毛利率谁最高？各是多少？",
+  "十家公司里合同负债（预收款项）最高的是哪家？",
+  "今世缘的江苏省内收入占比是多少？",
+  "口子窖的产能利用率怎么样？"
+];
+
+const examplesEl = document.getElementById('examples');
+EXAMPLES.forEach(t => {
+  const a = document.createElement('a');
+  a.textContent = t;
+  a.onclick = () => { input.value = t; ask(); };
+  examplesEl.appendChild(a);
+});
+
+const input = document.getElementById('q');
+const go = document.getElementById('go');
+const out = document.getElementById('out');
+
+fetch('/api/stats').then(r => r.json()).then(s => {
+  document.getElementById('stats').innerHTML = `
+    <span class="chip">${s.companies.length} 家公司</span>
+    <span class="chip">${s.chunks.toLocaleString()} 个文本块</span>
+    <span class="chip">${s.model_name} · ${s.dim} 维</span>
+    <span class="chip">每块 ${s.chunk_chars} 字 / 重合 ${s.overlap_chars} 字</span>`;
+}).catch(() => {});
+
+go.onclick = ask;
+input.addEventListener('keydown', e => { if (e.key === 'Enter') ask(); });
+
+let busy = false;
+async function ask() {
+  const question = input.value.trim();
+  if (!question || busy) return;
+  busy = true; go.disabled = true;
+  out.innerHTML = '<div class="card"><div class="loading">检索中…（向量召回 + BM25 召回 → 融合 → 生成）</div></div>';
+  try {
+    const r = await fetch('/api/ask', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ question })
+    });
+    const data = await r.json();
+    render(data);
+  } catch (err) {
+    out.innerHTML = `<div class="card">出错了：${err}</div>`;
+  } finally {
+    busy = false; go.disabled = false;
+  }
+}
+
+function render(data) {
+  const answerHtml = escapeHtml(data.answer)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\[(\d+)\]/g,
+    (_, n) => `<sup class="cite" data-n="${n}">[${n}]</sup>`);
+  const srcHtml = data.sources.map(s => `
+    <div class="src" id="src-${s.id}">
+      <div class="src-head">
+        <span class="num">${s.id}</span>
+        <span class="where">${escapeHtml(s.company)}</span>
+        <span class="loc">${escapeHtml(s.section)} · 第 ${s.page} 页</span>
+        <span class="metric">融合 ${s.score} · 向量 ${s.vec} · BM25 ${s.bm25}</span>
+      </div>
+      <div class="src-text">${escapeHtml(s.text)}</div>
+    </div>`).join('');
+
+  out.innerHTML = `
+    <div class="card">
+      <h2>回答</h2>
+      <div class="answer">${answerHtml}</div>
+    </div>
+    <div class="card">
+      <h2>召回的证据（点击展开原文）</h2>
+      ${srcHtml}
+      <div class="hint">融合分 = 向量名次与 BM25 名次的 RRF 倒数排名融合；点上面的编号跳到这里。</div>
+    </div>`;
+
+  out.querySelectorAll('.src').forEach(el => {
+    el.addEventListener('click', e => { if (!e.target.closest('.src-text')) el.classList.toggle('open'); });
+  });
+  out.querySelectorAll('sup.cite').forEach(el => {
+    el.onclick = () => {
+      const t = document.getElementById('src-' + el.dataset.n);
+      if (!t) return;
+      t.classList.add('open');
+      t.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+  });
+}
+
+const preset = new URLSearchParams(location.search).get('q');
+if (preset) { input.value = preset; ask(); }
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+</script>
+</body>
+</html>

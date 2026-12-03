@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+jieba
+numpy
+sentence-transformers
+python-dotenv
+requests
